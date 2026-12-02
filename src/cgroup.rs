@@ -7,15 +7,13 @@ pub struct CgroupManager {
 }
 
 impl CgroupManager {
-    pub fn new(parent: &Path, container_name: &str) -> Self {
-        Self {
-            container_path: parent.join(container_name),
-        }
-    }
+    pub fn new(parent: &Path, container_name: &str) -> std::io::Result<Self> {
+        let container_path = parent.join(container_name);
+        create_dir(&container_path)?;
 
-    pub fn create(&self) -> std::io::Result<()> {
-        create_dir(&self.container_path)?;
-        Ok(())
+        Ok(Self {
+            container_path: container_path,
+        })
     }
 
     pub fn set_memory_limit(&self, bytes: u64) -> std::io::Result<()> {
@@ -43,8 +41,16 @@ impl CgroupManager {
         Ok(())
     }
 
-    pub fn cleanup(&self) -> std::io::Result<()> {
+    fn cleanup(&self) -> std::io::Result<()> {
         remove_dir(&self.container_path)?;
         Ok(())
+    }
+}
+
+impl Drop for CgroupManager {
+    fn drop(&mut self) {
+        if let Err(e) = self.cleanup() {
+            eprintln!("CgroupManager drop error: {}", e);
+        }
     }
 }

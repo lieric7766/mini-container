@@ -56,5 +56,4 @@ pub fn drop_sys_admin_effective() -> io::Result<()> {
     }
 
     Ok(())
-
 }
