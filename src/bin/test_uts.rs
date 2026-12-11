@@ -1,9 +1,9 @@
 use nix::{
     sched::{CloneFlags, unshare},
     sys::wait::waitpid,
-    unistd::{ForkResult, chdir, dup2_stdin, dup2_stdout, execvp, fork, pipe, sethostname, write},
+    unistd::{ForkResult, execvp, fork, sethostname, write},
 };
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 use std::process::ExitCode;
 
 fn main() -> Result<ExitCode, std::io::Error> {
@@ -33,10 +33,8 @@ fn main() -> Result<ExitCode, std::io::Error> {
             let uname_arg_c_string = CString::new("-n").unwrap();
             let uname_arg_c_str = uname_arg_c_string.as_c_str();
 
-            if let Err(_) = execvp(uname_c_str, &[uname_c_str, uname_arg_c_str]) {
-                unsafe { libc::_exit(1) };
-            }
-            unsafe { libc::_exit(0) };
+            let Err(_) = execvp(uname_c_str, &[uname_c_str, uname_arg_c_str]);
+            unsafe { libc::_exit(1) };
         }
         Err(_) => {
             return Ok(ExitCode::FAILURE);

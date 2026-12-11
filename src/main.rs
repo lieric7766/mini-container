@@ -5,7 +5,7 @@ mod network;
 use crate::cgroup::CgroupManager;
 use crate::network::{
     FirewallRules, VethGuard, add_default_route, add_ipv4_address, default_uplink_interface,
-    move_veth_to_netns, set_interface_mac, set_interface_up, setup_loopback, setup_veth_pair,
+    move_veth_to_netns, set_interface_mac, set_interface_up, setup_loopback,
 };
 use nix::errno::Errno;
 use nix::fcntl::OFlag;
@@ -359,7 +359,7 @@ fn run_container(config: &RunConfig, manager: &CgroupManager) -> Result<i32, std
         Ok(ForkResult::Parent { child, .. }) => {
             match waitpid(child, None) {
                 Ok(status) => match status {
-                    WaitStatus::Exited(pid, code) => {
+                    WaitStatus::Exited(_, code) => {
                         return Ok(code);
                     }
                     WaitStatus::Signaled(_, _, _) => {
