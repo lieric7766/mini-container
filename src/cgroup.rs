@@ -50,7 +50,11 @@ impl CgroupManager {
 impl Drop for CgroupManager {
     fn drop(&mut self) {
         if let Err(e) = self.cleanup() {
-            eprintln!("CgroupManager drop error: {}", e);
+            eprintln!(
+                "CgroupManager drop error: {} pid: {}",
+                e,
+                std::process::id()
+            );
         }
     }
 }

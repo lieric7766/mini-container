@@ -4,7 +4,7 @@ mod network;
 
 use crate::cgroup::CgroupManager;
 use crate::network::{
-    FirewallRules, add_default_route, add_ipv4_address, default_uplink_interface,
+    FirewallRules, VethGuard, add_default_route, add_ipv4_address, default_uplink_interface,
     move_veth_to_netns, set_interface_mac, set_interface_up, setup_loopback, setup_veth_pair,
 };
 use nix::errno::Errno;
@@ -451,7 +451,8 @@ fn setup_child(config: &RunConfig, manager: &CgroupManager) -> Result<ExitCode, 
             drop(child_network_ready_write);
             drop(start_payload_read);
 
-            setup_veth_pair()?;
+            let _veth_guard = VethGuard::new()?;
+
             set_interface_mac("veth-host", [0x02, 0x00, 0x00, 0x00, 0x00, 0x01])?;
 
             let mut buf = [0u8; 1];
@@ -518,63 +519,66 @@ fn setup_child(config: &RunConfig, manager: &CgroupManager) -> Result<ExitCode, 
             };
         }
         Ok(ForkResult::Child) => {
-            drop(ready_read);
-            drop(done_write);
-            drop(child_network_ready_read);
-            drop(start_payload_write);
+            let result = (|| -> Result<i32, std::io::Error> {
+                drop(ready_read);
+                drop(done_write);
+                drop(child_network_ready_read);
+                drop(start_payload_write);
 
-            if let Err(_) = unshare(
-                CloneFlags::CLONE_NEWUTS
-                    | CloneFlags::CLONE_NEWNS
-                    | CloneFlags::CLONE_NEWPID
-                    | CloneFlags::CLONE_NEWNET,
-            ) {
-                write(std::io::stdout(), "unshare error\n".as_bytes()).ok();
-                unsafe { libc::_exit(1) };
-            }
+                if let Err(_) = unshare(
+                    CloneFlags::CLONE_NEWUTS
+                        | CloneFlags::CLONE_NEWNS
+                        | CloneFlags::CLONE_NEWPID
+                        | CloneFlags::CLONE_NEWNET,
+                ) {
+                    write(std::io::stdout(), "unshare error\n".as_bytes()).ok();
+                    unsafe { libc::_exit(1) };
+                }
 
-            let _ = setup_loopback();
-            write(&ready_write, b"R")?;
+                let _ = setup_loopback();
+                write(&ready_write, b"R")?;
 
-            let mut buf = [0u8; 1];
-            let n = read(&done_read, &mut buf)?;
+                let mut buf = [0u8; 1];
+                let n = read(&done_read, &mut buf)?;
 
-            if n != 1 || buf[0] != b'D' {
-                return Err(std::io::Error::other("Parent did not send DONE").into());
-            }
+                if n != 1 || buf[0] != b'D' {
+                    return Err(std::io::Error::other("Parent did not send DONE").into());
+                }
 
-            // 確認收到 DONE 後
-            set_interface_mac("veth-cont", [0x02, 0x00, 0x00, 0x00, 0x00, 0x02])?;
-            add_ipv4_address("veth-cont", Ipv4Addr::new(10, 200, 1, 2), 24)?;
+                // 確認收到 DONE 後
+                set_interface_mac("veth-cont", [0x02, 0x00, 0x00, 0x00, 0x00, 0x02])?;
+                add_ipv4_address("veth-cont", Ipv4Addr::new(10, 200, 1, 2), 24)?;
 
-            set_interface_up("veth-cont")?;
+                set_interface_up("veth-cont")?;
 
-            // 3. 新增 Default Route
-            add_default_route("veth-cont", Ipv4Addr::new(10, 200, 1, 1))?;
+                // 3. 新增 Default Route
+                add_default_route("veth-cont", Ipv4Addr::new(10, 200, 1, 1))?;
+                println!("Child: Received DONE");
 
-            println!("Child: Received DONE");
+                write(&child_network_ready_write, b"N")?;
+                println!("Child: Sent CHILD_NETWORK_READY");
 
-            write(&child_network_ready_write, b"N")?;
-            println!("Child: Sent CHILD_NETWORK_READY");
+                let n = read(&start_payload_read, &mut buf)?;
+                if n != 1 || buf[0] != b'S' {
+                    return Err(std::io::Error::other("Parent did not send START_PAYLOAD").into());
+                }
+                println!("Child: Received START_PAYLOAD");
 
-            let n = read(&start_payload_read, &mut buf)?;
-            if n != 1 || buf[0] != b'S' {
-                return Err(std::io::Error::other("Parent did not send START_PAYLOAD").into());
-            }
-            println!("Child: Received START_PAYLOAD");
+                drop(ready_write);
+                drop(done_read);
+                drop(child_network_ready_write);
+                drop(start_payload_read);
 
-            drop(ready_write);
-            drop(done_read);
-            drop(child_network_ready_write);
-            drop(start_payload_read);
+                //if let Ok(code) = run_container(config, manager) {
+                //    unsafe { libc::_exit(code) };
+                //} else {
+                //    unsafe { libc::_exit(1) };
+                //}
 
-            //if let Ok(code) = run_container(config, manager) {
-            //    unsafe { libc::_exit(code) };
-            //} else {
-            //    unsafe { libc::_exit(1) };
-            //}
+                run_container(config, manager)
+            })();
 
-            match run_container(config, manager) {
+            match result {
                 Ok(code) => {
                     println!("run_container return code: {}", code);
                     unsafe { libc::_exit(code) };
@@ -621,6 +625,8 @@ fn main() -> Result<ExitCode, std::io::Error> {
     if command_configs.len() > 1 {
         return run_command_with_pipe(command_configs);
     } else if command_configs.len() == 1 {
+        eprintln!("Host PID: {}", std::process::id());
+
         let root = std::env::var("CGROUP_ROOT").map_err(std::io::Error::other)?;
         println!("CGROUP_ROOT = {}", root);
 

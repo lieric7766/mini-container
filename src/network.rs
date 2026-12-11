@@ -394,6 +394,37 @@ pub(crate) fn move_veth_to_netns(ifname: &str, child_pid: libc::pid_t) -> std::i
     send_netlink_request(&buff)
 }
 
+pub struct VethGuard;
+
+impl VethGuard {
+    pub fn new() -> std::io::Result<Self> {
+        setup_veth_pair()?;
+        Ok(Self)
+    }
+}
+
+impl Drop for VethGuard {
+    fn drop(&mut self) {
+        let result = std::process::Command::new("ip")
+            .args(["link", "delete", "veth-host"])
+            .output();
+
+        match result {
+            Ok(output) => {
+                if !output.status.success() {
+                    eprintln!(
+                        "VethGuard cleanup: {}",
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                }
+            }
+            Err(e) => {
+                eprintln!("VethGuard drop error: {}", e);
+            }
+        }
+    }
+}
+
 pub(crate) fn setup_veth_pair() -> std::io::Result<()> {
     let mut header = libc::nlmsghdr {
         nlmsg_len: 0,
